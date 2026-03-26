@@ -1,0 +1,7 @@
+{
+  "limite_fallos": 3,
+  "archivo_log": "prueba.log",
+  "api_key_abuse": "TU_KEY_ACA",
+  "telegram_token": "TU_TOKEN_DE_BOT_ACA",
+  "telegram_chat_id": "TU_ID_DE_CHAT_ACA"
+}

@@ -4,13 +4,14 @@ import json
 import time
 import requests
 from collections import defaultdict
+from datetime import datetime
 
 with open("config.json", "r") as f:
     config = json.load(f)
 
 conexion = sqlite3.connect("alertas.db")
 cursor = conexion.cursor()
-cursor.execute("CREATE TABLE IF NOT EXISTS bloqueos (ip TEXT, intentos INTEGER, score_abuso INTEGER)")
+cursor.execute("CREATE TABLE IF NOT EXISTS bloqueos (fecha TEXT, ip TEXT, intentos INTEGER, score_abuso INTEGER, pais TEXT)")
 
 intentos_por_ip = defaultdict(int)
 patron_ip = r"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})"
@@ -22,13 +23,29 @@ def consultar_abuso(ip):
     try:
         response = requests.get(url, headers=headers, params=querystring)
         if response.status_code == 200:
-            return response.json()["data"]["abuseConfidenceScore"]
+            datos = response.json()["data"]
+            return datos["abuseConfidenceScore"], datos.get("countryCode", "Desconocido")
     except:
-        return 0
-    return 0
+        return 0, "Error"
+    return 0, "Desconocido"
 
-def alertar_telegram(ip, fallos, score):
-    print(f"Simulando mensaje a Telegram: IP {ip} ataco {fallos} veces. Peligrosidad: {score}%")
+def alertar_telegram(ip, fallos, score, pais):
+    token = config.get("telegram_token")
+    chat_id = config.get("telegram_chat_id")
+    
+    if not token or not chat_id:
+        print("Aviso: Faltan datos de Telegram en el config.json. No se envio la alerta.")
+        return
+        
+    mensaje = f"Alerta SOC: La IP {ip} ({pais}) fallo {fallos} veces. Score de abuso: {score}%"
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    payload = {"chat_id": chat_id, "text": mensaje}
+    
+    try:
+        requests.post(url, json=payload)
+        print("Alerta enviada a Telegram con exito.")
+    except:
+        print("Error al enviar el mensaje de Telegram.")
 
 def analizar_linea(linea):
     if "Failed password" in linea:
@@ -37,13 +54,15 @@ def analizar_linea(linea):
             ip = ip_encontrada.group(1)
             intentos_por_ip[ip] += 1
             if intentos_por_ip[ip] == config["limite_fallos"]:
-                score = consultar_abuso(ip)
-                cursor.execute("INSERT INTO bloqueos (ip, intentos, score_abuso) VALUES (?, ?, ?)", (ip, intentos_por_ip[ip], score))
+                score, pais = consultar_abuso(ip)
+                fecha_actual = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                
+                cursor.execute("INSERT INTO bloqueos (fecha, ip, intentos, score_abuso, pais) VALUES (?, ?, ?, ?, ?)", (fecha_actual, ip, intentos_por_ip[ip], score, pais))
                 conexion.commit()
                 
-                print(f"Nueva amenaza detectada: {ip} (Score: {score}%)")
+                print(f"\n[{fecha_actual}] Nueva amenaza detectada: {ip} de {pais} (Score: {score}%)")
                 print(f"Comando sugerido: netsh advfirewall firewall add rule name='Bloqueo_{ip}' dir=in action=block remoteip={ip}")
-                alertar_telegram(ip, intentos_por_ip[ip], score)
+                alertar_telegram(ip, intentos_por_ip[ip], score, pais)
 
 print("Analizador SOC")
 print("1 Escaneo rapido")
